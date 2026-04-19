@@ -15,6 +15,18 @@ export const useUIStore = create(
   )
 );
 
+// ─── SETTINGS STORE ────────────────────────────────────────────────────────────
+export const useSettingsStore = create(
+  persist(
+    (set) => ({
+      geminiApiKey: '',
+      setGeminiApiKey: (key) => set({ geminiApiKey: key }),
+    }),
+    { name: 'edusync-settings' }
+  )
+);
+
+
 // ─── SESSION / WORKSPACE STORE ────────────────────────────────────────────────
 export const useSessionStore = create((set) => ({
   // Workspace UI panels
@@ -31,16 +43,31 @@ export const useSessionStore = create((set) => ({
 
   // Runtime audio annotations
   timestamps: [],
-  addTimestamp: (time, note = '') =>
+  addTimestamp: (timeMs, timeDisplay, note = '', canvasSnapshot = null) => {
+    const newId = Date.now();
     set((state) => ({
-      timestamps: [...state.timestamps, { id: Date.now(), time, note }],
-    })),
+      timestamps: [...state.timestamps, { id: newId, timeMs, timeDisplay, note, canvasSnapshot }],
+      activeTimestampId: newId
+    }));
+  },
   clearTimestamps: () => set({ timestamps: [] }),
+
+  // Media Playback Sync
+  seekRequest: null, // { timeMs, timestampId }
+  activeTimestampId: null,
+  setActiveTimestampId: (id) => set({ activeTimestampId: id }),
+  requestSeek: (timeMs, timestampId = null) => set({ 
+     seekRequest: { timeMs, timestampId, _t: Date.now() },
+     activeTimestampId: timestampId 
+  }),
 
   // Canvas vector data
   vectorData: null,
   setVectorData: (data) => set({ vectorData: data }),
-  clearSession: () => set({ timestamps: [], vectorData: null, currentSession: null }),
+  updateTimestampCanvas: (id, canvasSnapshot) => set((state) => ({
+    timestamps: state.timestamps.map(t => t.id === id ? { ...t, canvasSnapshot } : t)
+  })),
+  clearSession: () => set({ timestamps: [], vectorData: null, currentSession: null, seekRequest: null, activeTimestampId: null }),
 
   // Auth state (minimal – real auth lives in useAuthStore)
   userId: null,

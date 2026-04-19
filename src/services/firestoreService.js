@@ -109,3 +109,69 @@ export const saveAnnotations = async (userId, courseId, sessionId, annotations) 
     { annotations: JSON.stringify(annotations), updatedAt: serverTimestamp() }
   );
 };
+
+export const getAnnotations = async (userId, courseId, sessionId) => {
+  const snap = await getDoc(
+    doc(db, 'users', userId, 'courses', courseId, 'sessions', sessionId)
+  );
+  const data = snap.data();
+  return data?.annotations ? JSON.parse(data.annotations) : null;
+};
+
+// ─── GOALS ────────────────────────────────────────────────────────────────────
+
+export const getGoals = async (userId) => {
+  const q = query(
+    collection(db, 'users', userId, 'goals'),
+    orderBy('createdAt', 'desc')
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+};
+
+export const addGoal = async (userId, goalData) => {
+  return await addDoc(collection(db, 'users', userId, 'goals'), {
+    ...goalData,
+    createdAt: serverTimestamp(),
+  });
+};
+
+export const updateGoal = async (userId, goalId, data) => {
+  await updateDoc(doc(db, 'users', userId, 'goals', goalId), {
+    ...data,
+    updatedAt: serverTimestamp(),
+  });
+};
+
+export const deleteGoal = async (userId, goalId) => {
+  await deleteDoc(doc(db, 'users', userId, 'goals', goalId));
+};
+
+// ─── TASKS ────────────────────────────────────────────────────────────────────
+
+export const getTasks = async (userId) => {
+  const q = query(
+    collection(db, 'users', userId, 'tasks'),
+    orderBy('date', 'asc') // Usually want them ordered by when they are due
+  );
+  const snap = await getDocs(q);
+  return snap.docs.map((d) => ({ id: d.id, ...d.data() }));
+};
+
+export const addTask = async (userId, taskData) => {
+  return await addDoc(collection(db, 'users', userId, 'tasks'), {
+    ...taskData,
+    createdAt: serverTimestamp(),
+  });
+};
+
+export const updateTask = async (userId, taskId, data) => {
+  await updateDoc(doc(db, 'users', userId, 'tasks', taskId), {
+    ...data,
+    updatedAt: serverTimestamp(),
+  });
+};
+
+export const deleteTask = async (userId, taskId) => {
+  await deleteDoc(doc(db, 'users', userId, 'tasks', taskId));
+};

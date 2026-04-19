@@ -1,11 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as fabric from 'fabric';
-import { Save, Pen, Type, MousePointer2, Check, Loader2 } from 'lucide-react';
+import { Save, Pen, Type, MousePointer2, Check, Loader2, Image as ImageIcon, Square, Circle } from 'lucide-react';
 import { useAuthStore, useSessionStore, useUIStore } from '../../store/useSessionStore';
 import { saveVectorData, getVectorData } from '../../services/firestoreService';
 
 export default function SmartCanvas({ courseId, sessionId }) {
   const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
   const [fabricCanvas, setFabricCanvas] = useState(null);
   const [activeMode, setActiveMode] = useState('select');
   const [saveState, setSaveState] = useState('idle'); // idle | saving | saved
@@ -16,26 +17,26 @@ export default function SmartCanvas({ courseId, sessionId }) {
   const canvasBackground = isDark ? '#121419' : '#f1f5f9';
 
   useEffect(() => {
-    if (!canvasRef.current) return;
 
     const canvas = new fabric.Canvas(canvasRef.current, {
       width: window.innerWidth,
       height: window.innerHeight,
       isDrawingMode: false,
-      backgroundColor: canvasBackground,
     });
+    
+    canvas.backgroundColor = canvasBackground;
 
     const brush = new fabric.PencilBrush(canvas);
-    brush.color = '#3b82f6';
+    brush.color = isDark ? '#60a5fa' : '#3b82f6';
     brush.width = 4;
     canvas.freeDrawingBrush = brush;
 
     // Load saved vectors from Firestore
     if (user?.uid && courseId && sessionId) {
       getVectorData(user.uid, courseId, sessionId).then((data) => {
-        if (data?.objects) {
-          canvas.loadFromJSON(data).then(() => canvas.renderAll()).catch(console.error);
-        }
+         if (data?.objects) {
+            canvas.loadFromJSON(data).then(() => canvas.renderAll()).catch(console.error);
+         }
       });
     }
 
@@ -50,22 +51,205 @@ export default function SmartCanvas({ courseId, sessionId }) {
       window.removeEventListener('resize', handleResize);
       canvas.dispose();
     };
-  }, []);
+  }, [user?.uid, courseId, sessionId]);
+
+  // Sync background when theme changes
+  useEffect(() => {
+    if (fabricCanvas) {
+       fabricCanvas.backgroundColor = canvasBackground;
+       if (fabricCanvas.freeDrawingBrush) {
+         fabricCanvas.freeDrawingBrush.color = isDark ? '#60a5fa' : '#3b82f6';
+       }
+       fabricCanvas.renderAll();
+    }
+  }, [isDark, canvasBackground, fabricCanvas]);
+
+  // Snapshot & Sync Event Listeners
+  useEffect(() => {
+     if (!fabricCanvas) return;
+
+     const syncToStore = () => {
+         if (fabricCanvas.__isRestoring) return; // Prevent loop/crash during JSON restore
+         const json = fabricCanvas.toJSON();
+         const activeId = useSessionStore.getState().activeTimestampId;
+         
+         if (activeId) {
+             useSessionStore.getState().updateTimestampCanvas(activeId, json);
+         } else {
+             useSessionStore.setState({ vectorData: json });
+         }
+     };
+
+     fabricCanvas.on('object:added', syncToStore);
+     fabricCanvas.on('object:modified', syncToStore);
+     fabricCanvas.on('path:created', syncToStore);
+
+     const handleSnapshotRequest = () => {
+         syncToStore();
+     };
+
+     window.addEventListener('request-timestamp-snapshot', handleSnapshotRequest);
+     return () => {
+         window.removeEventListener('request-timestamp-snapshot', handleSnapshotRequest);
+         fabricCanvas.off('object:added', syncToStore);
+         fabricCanvas.off('object:modified', syncToStore);
+         fabricCanvas.off('path:created', syncToStore);
+     };
+  }, [fabricCanvas]);
+
+  // Timeline Active Context Restore Listener
+  useEffect(() => {
+     return useSessionStore.subscribe((state, prevState) => {
+        // Did the timeline context change? (either from seek or natural playback)
+        if (state.activeTimestampId !== prevState.activeTimestampId && fabricCanvas) {
+           
+           if (state.activeTimestampId) {
+               const ts = state.timestamps.find(t => t.id === state.activeTimestampId);
+               if (ts && ts.canvasSnapshot) {
+                  fabricCanvas.__isRestoring = true;
+                  fabricCanvas.loadFromJSON(ts.canvasSnapshot).then(() => {
+                     fabricCanvas.backgroundColor = canvasBackground; 
+                     fabricCanvas.renderAll();
+                     setTimeout(() => { fabricCanvas.__isRestoring = false; }, 150);
+                  }).catch((err) => {
+                     console.error('Canvas load error', err);
+                     fabricCanvas.__isRestoring = false;
+                  });
+               } else {
+                  fabricCanvas.__isRestoring = true;
+                  fabricCanvas.clear();
+                  fabricCanvas.backgroundColor = canvasBackground;
+                  fabricCanvas.renderAll();
+                  setTimeout(() => { fabricCanvas.__isRestoring = false; }, 150);
+               }
+           } else {
+               // Fallback to global vectorData if before any timestamp
+               fabricCanvas.__isRestoring = true;
+               if (state.vectorData) {
+                  fabricCanvas.loadFromJSON(state.vectorData).then(() => {
+                     fabricCanvas.backgroundColor = canvasBackground;
+                     fabricCanvas.renderAll();
+                     setTimeout(() => { fabricCanvas.__isRestoring = false; }, 150);
+                  }).catch(() => { fabricCanvas.__isRestoring = false; });
+               } else {
+                  fabricCanvas.clear();
+                  fabricCanvas.backgroundColor = canvasBackground;
+                  fabricCanvas.renderAll();
+                  setTimeout(() => { fabricCanvas.__isRestoring = false; }, 150);
+               }
+           }
+        }
+     });
+  }, [fabricCanvas, canvasBackground]);
 
   const toggleMode = (mode) => {
     setActiveMode(mode);
     if (!fabricCanvas) return;
     fabricCanvas.isDrawingMode = mode === 'draw';
+    
     if (mode === 'text') {
       const text = new fabric.IText('Anotación', {
-        left: 200, top: 200,
+        left: window.innerWidth / 2, top: window.innerHeight / 2,
         fill: isDark ? '#ef4444' : '#dc2626',
         fontFamily: 'system-ui',
       });
       fabricCanvas.add(text);
       fabricCanvas.setActiveObject(text);
       setActiveMode('select');
+    } else if (mode === 'square') {
+      const rect = new fabric.Rect({
+        left: window.innerWidth / 2, top: window.innerHeight / 2,
+        fill: 'transparent',
+        stroke: isDark ? '#60a5fa' : '#3b82f6',
+        strokeWidth: 4,
+        width: 100, height: 100,
+        rx: 10, ry: 10
+      });
+      fabricCanvas.add(rect);
+      fabricCanvas.setActiveObject(rect);
+      setActiveMode('select');
+    } else if (mode === 'circle') {
+      const circle = new fabric.Circle({
+        left: window.innerWidth / 2, top: window.innerHeight / 2,
+        fill: 'transparent',
+        stroke: isDark ? '#f43f5e' : '#e11d48',
+        strokeWidth: 4,
+        radius: 50
+      });
+      fabricCanvas.add(circle);
+      fabricCanvas.setActiveObject(circle);
+      setActiveMode('select');
     }
+  };
+
+  const handleImageUpload = (e) => {
+     const file = e.target.files[0];
+     if (!file || !fabricCanvas) return;
+     
+     const reader = new FileReader();
+     reader.onload = (f) => {
+        const rawData = f.target.result;
+        
+        // Optimize Image: Resize and convert to WebP before storing to prevent JSON bloated files
+        const nativeImg = new window.Image();
+        nativeImg.src = rawData;
+        nativeImg.onload = async () => {
+           const maxD = 1200;
+           let { width, height } = nativeImg;
+           if (width > maxD || height > maxD) {
+              const ratio = Math.min(maxD / width, maxD / height);
+              width = Math.round(width * ratio);
+              height = Math.round(height * ratio);
+           }
+           
+           const offCanvas = document.createElement('canvas');
+           offCanvas.width = width;
+           offCanvas.height = height;
+           const ctx = offCanvas.getContext('2d');
+           ctx.drawImage(nativeImg, 0, 0, width, height);
+           
+           // HIGHLY COMPRESSED WEBP
+           const optimizedDataUrl = offCanvas.toDataURL('image/webp', 0.65);
+           
+           const wantsOCR = window.confirm("¿Deseas extraer texto de la imagen (IA OCR) y colocarlo como vector? \n\nOK: Extraer Texto\nCancelar: Pegar como Imagen");
+           
+           if (wantsOCR) {
+               try {
+                  const { extractTextFromImage } = await import('../../services/geminiService');
+                  const text = await extractTextFromImage(optimizedDataUrl);
+                  
+                  if (text && !text.includes('VACIO')) {
+                     const itext = new fabric.IText(text.trim(), {
+                       left: window.innerWidth / 4, top: window.innerHeight / 4,
+                       fill: isDark ? '#ffffff' : '#1e293b',
+                       fontFamily: 'system-ui',
+                       fontSize: 24
+                     });
+                     fabricCanvas.add(itext);
+                     fabricCanvas.setActiveObject(itext);
+                     setActiveMode('select');
+                     return; 
+                  } else {
+                     alert("No se encontró texto en la imagen. Se pegará como foto normal.");
+                  }
+               } catch (err) {
+                  console.error("OCR Failed:", err);
+                  alert("Error al extraer texto o no hay API Key configurada. Se pegará como foto normal.");
+               }
+           }
+
+           fabric.Image.fromURL(optimizedDataUrl).then((img) => {
+              if (img.width > window.innerWidth / 2) {
+                 img.scaleToWidth(window.innerWidth / 2);
+              }
+              img.set({ left: window.innerWidth/4, top: window.innerHeight/4 });
+              fabricCanvas.add(img);
+              fabricCanvas.setActiveObject(img);
+              setActiveMode('select');
+           });
+        };
+     };
+     reader.readAsDataURL(file);
   };
 
   const handleSave = async () => {
@@ -74,6 +258,12 @@ export default function SmartCanvas({ courseId, sessionId }) {
     try {
       const json = fabricCanvas.toJSON();
       await saveVectorData(user.uid, courseId, sessionId, json);
+      // Auto-save any modified timestamp states as well!
+      const currentTimestamps = useSessionStore.getState().timestamps;
+      if (currentTimestamps && currentTimestamps.length > 0) {
+         const { saveAnnotations } = await import('../../services/firestoreService');
+         await saveAnnotations(user.uid, courseId, sessionId, currentTimestamps);
+      }
       setSaveState('saved');
       setTimeout(() => setSaveState('idle'), 2500);
     } catch (e) {
@@ -114,11 +304,35 @@ export default function SmartCanvas({ courseId, sessionId }) {
           <Pen size={19} />
         </button>
         <button
-          className={`p-2.5 rounded-xl transition-all ${btnBase}`}
+          className={`p-2.5 rounded-xl transition-all ${activeMode === 'text' ? btnActive : btnBase}`}
           onClick={() => toggleMode('text')}
           title="Texto"
         >
           <Type size={19} />
+        </button>
+        <button
+          className={`p-2.5 rounded-xl transition-all ${activeMode === 'square' ? btnActive : btnBase}`}
+          onClick={() => toggleMode('square')}
+          title="Cuadrado"
+        >
+          <Square size={19} />
+        </button>
+        <button
+          className={`p-2.5 rounded-xl transition-all ${activeMode === 'circle' ? btnActive : btnBase}`}
+          onClick={() => toggleMode('circle')}
+          title="Círculo"
+        >
+          <Circle size={19} />
+        </button>
+        <div className={`w-px mx-2 self-stretch ${isDark ? 'bg-[#27272d]' : 'bg-slate-200'}`} />
+        
+        <input type="file" ref={fileInputRef} accept="image/*" onChange={handleImageUpload} className="hidden" />
+        <button
+          className={`p-2.5 rounded-xl transition-all ${btnBase}`}
+          onClick={() => fileInputRef.current.click()}
+          title="Insertar Foto"
+        >
+          <ImageIcon size={19} />
         </button>
 
         <div className={`w-px mx-2 self-stretch ${isDark ? 'bg-[#27272d]' : 'bg-slate-200'}`} />
